@@ -5,10 +5,35 @@
 
 static bool has_media_keys = false;
 static bool is_iso_layout = false;
+static bool fn_mode = false;
 uint8_t buf[8] = { 0 };
 #ifdef LOCKING_CAPS
 bool capsOn = false;
 #endif
+
+// Number row to F-key mapping (offset values)
+static const uint8_t fn_map[] = {
+    0x3A, // 0x1E (1) -> F1
+    0x3B, // 0x1F (2) -> F2
+    0x3C, // 0x20 (3) -> F3
+    0x3D, // 0x21 (4) -> F4
+    0x3E, // 0x22 (5) -> F5
+    0x3F, // 0x23 (6) -> F6
+    0x40, // 0x24 (7) -> F7
+    0x41, // 0x25 (8) -> F8
+    0x42, // 0x26 (9) -> F9
+    0x43, // 0x27 (0) -> F10
+};
+
+static inline uint8_t adb_to_usb_fn(uint8_t key)
+{
+    uint8_t usage = adb_to_usb[key & 0x7F];
+    if (!fn_mode) return usage;
+    if (usage >= 0x1E && usage <= 0x27) return fn_map[usage - 0x1E];
+    if (usage == 0x2D) return 0x44; // - -> F11
+    if (usage == 0x2E) return 0x45; // = -> F12
+    return usage;
+}
 
 inline
 static void register_key(uint8_t key)
@@ -56,8 +81,9 @@ static void register_key(uint8_t key)
 #endif
           default:
             for (int i = 0; i < 6; i++) tmp[i] = 0;
+            uint8_t usage = fn_mode ? adb_to_usb_fn(key) : adb_to_usb[key & 0x7F];
             for (int i = 2, tmpi = 0; i < 8; i++) {
-              if (buf[i] != adb_to_usb[key & 0x7F]) tmp[tmpi++] = buf[i];
+              if (buf[i] != usage) tmp[tmpi++] = buf[i];
             }
             for (int i = 0; i < 6; i++) buf[i+2] = tmp[i];
         }
@@ -95,9 +121,10 @@ static void register_key(uint8_t key)
           case 0x7E: // RGUI
             buf[0] |= (1<<7); break;
           default:
+            uint8_t usage = fn_mode ? adb_to_usb_fn(key) : adb_to_usb[key];
             for (int i = 2; i < 8; i++) {
-              if (buf[i] == 0) {buf[i] = adb_to_usb[key]; break;}
-              else if (buf[i] == adb_to_usb[key]) break;
+              if (buf[i] == 0) {buf[i] = usage; break;}
+              else if (buf[i] == usage) break;
             }
         }
 #ifdef LOCKING_CAPS
@@ -189,7 +216,8 @@ void loop() {
     uint8_t key0, key1;
 
     /* tick of last polling */
-    static uint16_t tick_ms;
+    static uint32_t last_poll_time = 0;
+    uint32_t current_time = millis();
 
     codes = extra_key;
     extra_key = 0xFFFF;
@@ -197,9 +225,9 @@ void loop() {
 
     if ( codes == 0xFFFF )
     {
-        // polling with 12ms interval
-        //if (timer_elapsed(tick_ms) < 12) return 0;
-        //tick_ms = timer_read();
+        // polling with minimum 2ms interval for stability and responsiveness
+        if (current_time - last_poll_time < 2) return;
+        last_poll_time = current_time;
 
         codes = adb_host_kbd_recv(ADB_ADDR_KEYBOARD);
 
@@ -256,9 +284,11 @@ void loop() {
     if (codes == 0) {                           // no keys
         return;
     } else if (codes == 0x7F7F) {   // power key press
-        register_key(0x7F);
+        fn_mode = true;
+        return;
     } else if (codes == 0xFFFF) {   // power key release
-        register_key(0xFF);
+        fn_mode = false;
+        return;
     } else {
         // Macally keyboard sends keys inversely against ADB protocol
         // https://deskthority.net/workshop-f7/macally-mk96-t20116.html
@@ -308,8 +338,17 @@ void loop() {
             }
         }
         register_key(key0);
-        if (key1 != 0xFF)       // key1 is 0xFF when no second key.
-            extra_key = key1<<8 | 0xFF; // process in a separate call
+        if (key1 != 0xFF) {     // key1 is 0xFF when no second key.
+            // Process key1 immediately instead of deferring
+            uint8_t processed_key1 = key1;
+            if (is_iso_layout) {
+                if ((processed_key1 & 0x7F) == 0x32) {
+                    processed_key1 = (processed_key1 & 0x80) | 0x0A;
+                } else if ((processed_key1 & 0x7F) == 0x0A) {
+                    processed_key1 = (processed_key1 & 0x80) | 0x32;
+                }
+            }
+            register_key(processed_key1);
+        }
     }
-    delay(12);
 }
