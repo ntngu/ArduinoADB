@@ -225,8 +225,8 @@ void loop() {
 
     if ( codes == 0xFFFF )
     {
-        // polling with minimum 2ms interval for stability and responsiveness
-        if (current_time - last_poll_time < 2) return;
+        // polling with minimum 12ms interval for stability and responsiveness
+        if (current_time - last_poll_time < 12) return;
         last_poll_time = current_time;
 
         codes = adb_host_kbd_recv(ADB_ADDR_KEYBOARD);
